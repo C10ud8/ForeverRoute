@@ -1,0 +1,46 @@
+name: "中文 · 玩家评价与问题反馈"
+description: "给插件打分、报告问题或提出建议。"
+title: "[反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: "公开留言。请隐去角色名、账号、聊天和个人信息。"
+  - type: dropdown
+    id: topic
+    attributes:
+      label: "反馈类型"
+      options:
+        - "使用评价"
+        - "路线或楼层错误"
+        - "卡顿或报错"
+        - "语言与翻译"
+        - "功能建议"
+    validations:
+      required: true
+  - type: dropdown
+    id: rating
+    attributes:
+      label: "体验评分（选填，5 分最好）"
+      options:
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+        - "5"
+  - type: input
+    id: version
+    attributes:
+      label: "插件版本及界面语言"
+      description: "例如 0.10.43，简体中文"
+  - type: textarea
+    id: message
+    attributes:
+      label: "留言、问题或建议"
+      description: "遇到问题时请说明操作步骤、预期和实际表现。"
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: "路线信息（选填）"
+      description: "可提供地图、任务 ID、出错路口和脱敏的 /frnav report。"

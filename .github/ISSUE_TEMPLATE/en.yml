@@ -1,0 +1,46 @@
+name: "English · Ratings and feedback"
+description: "Rate the addon, report a bug or suggest a change."
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: "This post is public. Remove names, account details, chat and private information."
+  - type: dropdown
+    id: topic
+    attributes:
+      label: "Topic"
+      options:
+        - "Review"
+        - "Route or floor error"
+        - "Performance or error"
+        - "Localization"
+        - "Feature request"
+    validations:
+      required: true
+  - type: dropdown
+    id: rating
+    attributes:
+      label: "Optional rating (5 is best)"
+      options:
+        - "1"
+        - "2"
+        - "3"
+        - "4"
+        - "5"
+  - type: input
+    id: version
+    attributes:
+      label: "Addon version and UI language"
+      description: "Example 0.10.43, English"
+  - type: textarea
+    id: message
+    attributes:
+      label: "Comments, problem or suggestion"
+      description: "For bugs, include steps, expected behavior and what happened."
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: "Route details (optional)"
+      description: "Map, quest ID, junction and a redacted /frnav report help reproduce route issues."
