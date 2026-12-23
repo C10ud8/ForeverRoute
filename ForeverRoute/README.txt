@@ -1,10 +1,10 @@
-ForeverRoute 0.10.43 · 无限路标
-/frnav lang zh   简体中文（默认）
+ForeverRoute 0.10.44 · 无限路标
+/frnav lang zh   手动使用简体中文
 /frnav lang en   English navigation and main panels
-/frnav lang auto   Follow the game client. Chinese for zhCN and zhTW, English otherwise.
+/frnav lang auto   Default. Follows the game text locale. English fallback for unsupported languages.
 Use /reload after switching. Some quest notes, place names and travel hints remain in Chinese.
 /frnav feedback   Copy the feedback link with Ctrl+C. Press Esc to close. No data is sent automatically.
-切换后输入 /reload。部分任务说明、地名和交通提示仍为中文。反馈需手动在 GitHub 发布，内容公开。
+默认跟随游戏文字语言。支持简繁中文和英语，德法西意葡俄韩提供核心导航，其余提示优先回退英语。切换后输入 /reload。部分任务说明、地名和交通提示仍为中文。反馈需手动在 GitHub 发布，内容公开。
 安装后，从游戏聊天框打开：
     /frnav dungeon         搜索副本、看适合等级、入口导航和当前下一站
     /frnav d 哀嚎          直接用中文或英文关键词搜索

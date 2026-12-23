@@ -2,7 +2,7 @@
 
 Road-aware quest navigation for WoW Forever (Interface 16001). Follow recorded roads and junctions, navigate to dungeon entrances, and draft bilingual party messages. You control movement and sending.
 
-[Download v0.10.43 / 下载安装包](https://github.com/C10ud8/ForeverRoute/raw/refs/heads/main/downloads/ForeverRoute-v0.10.43-Install.zip) · [SHA-256](downloads/SHA256SUMS.txt) · [Previous build / 上一版](downloads/ForeverRoute-v0.10.42-Install.zip)
+[Download v0.10.44 / 下载安装包](https://github.com/C10ud8/ForeverRoute/raw/refs/heads/main/downloads/ForeverRoute-v0.10.44-Install.zip) · [SHA-256](downloads/SHA256SUMS.txt) · [Previous build / 上一版](downloads/ForeverRoute-v0.10.43-Install.zip)
 
 [Rate or report in English](https://github.com/C10ud8/ForeverRoute/issues/new?template=en.yml) · [中文评分与留言](https://github.com/C10ud8/ForeverRoute/issues/new?template=zh.yml) · [Issues](https://github.com/C10ud8/ForeverRoute/issues)
 
@@ -17,8 +17,8 @@ Exit WoW, back up the old addon and unzip the download into `World of Warcraft/_
 | Command | English | 中文 |
 | --- | --- | --- |
 | `/frnav lang en` | English interface | 英文 |
-| `/frnav lang zh` | Simplified Chinese (default) | 简体中文（默认） |
-| `/frnav lang auto` | Chinese for zhCN and zhTW, English otherwise | 跟随客户端，中文客户端使用简体中文，其他使用英文 |
+| `/frnav lang zh` | Force Simplified Chinese | 手动使用简体中文 |
+| `/frnav lang auto` | Follow the game text language (default) | 自动跟随游戏文字语言（默认） |
 | `/frnav quest` | Quest planner | 任务规划 |
 | `/frnav dungeon` | Dungeon guide | 副本导航 |
 | `/frnav chat` | Bilingual phrases, manual send | 双语喊话，手动发送 |
@@ -26,8 +26,8 @@ Exit WoW, back up the old addon and unzip the download into `World of Warcraft/_
 | `/frnav report` | Local diagnostics | 本地诊断 |
 | `/frnav feedback` | Copy the feedback link | 复制评价链接 |
 
-Use `/reload` after switching languages. Some quest hints, names and diagnostics remain in Chinese. No voice playback is included.  
-切换语言后输入 `/reload`。部分任务提示、地名和诊断信息仍为中文。语言选项控制界面文字，当前没有语音播报。
+Fresh installs and upgrades without a saved override use the client locale. Simplified Chinese, Traditional Chinese and English cover the main panels. German, French, Spanish, Italian, Brazilian Portuguese, Russian and Korean cover 36 core messages each, with English fallback. Existing manual choices are preserved. Use `/reload` after switching languages. Some quest hints, names and diagnostics remain in Chinese. No voice playback is included.  
+新装或未手动指定语言时自动跟随游戏。简中、繁中、英语覆盖主要界面。德语、法语、西班牙语、意大利语、葡萄牙语、俄语、韩语各有 36 条核心提示，缺少的译文回退到英文。以前手动选过语言的玩家可用 `/frnav lang auto` 恢复自动选择。切换语言后输入 `/reload`。部分任务提示、地名和诊断信息仍为中文。语言选项控制界面文字，当前没有语音播报。
 
 ## Feedback / 反馈
 
@@ -37,6 +37,7 @@ Sign in to GitHub, pick a topic and optionally rate your experience from 1 to 5.
 
 ## Changes / 版本记录
 
+- **0.10.44** follows the client text language by default. 新增自适应语言包，保留手动设置。
 - **0.10.43** adds language selection, feedback links and corrected diagnostic version numbers. 新增语言选择、反馈入口并修正诊断版本号。
 - **0.10.42** fixes two missed bends in Duskwood and Darnassus. 修复暮色森林与达纳苏斯的两处弯口误判。
 

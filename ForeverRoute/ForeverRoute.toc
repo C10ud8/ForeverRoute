@@ -1,10 +1,11 @@
 ## Interface: 16001
 ## Title: ForeverRoute | 无限路标
 ## Notes: Waypoint, turn and flight-path hints for WoW Forever.
-## Version: 0.10.43
+## Version: 0.10.44
 ## SavedVariables: ForeverRouteDB
 ## SavedVariablesPerCharacter: ForeverRouteSession
 ## OptionalDeps: ForeverDungeonRoutes, Questie, QuestDB
+Locales.lua
 ForeverRoute.lua
 Dungeon.lua
 Chat.lua

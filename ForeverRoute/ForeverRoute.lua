@@ -1,19 +1,31 @@
 local _, FR = ...
 FR = FR or {}
 local db, running, index, oneOff, routeOwner
-local function english()
-    local lang=db and db.language
-    if lang=="auto" then
-        local code=type(GetLocale)=="function" and GetLocale() or "zhCN"
-        return code~="zhCN" and code~="zhTW"
-    end
-    return lang=="en"
+-- No saved preference means follow the text language of this client.
+local detected=type(GetLocale)=="function" and GetLocale() or "zhCN"
+local function clientLocale()
+    local mode=db and db.language
+    if mode=="zh" then return "zhCN" end
+    if mode=="en" then return "enUS" end
+    return detected
 end
+local activeCode,pack
 local function L(zh,en)
-    if english() then return en end
-    return zh
+    local code=clientLocale()
+    if code=="zhCN" then return zh end
+    if type(zh)~="string" then return code=="zhTW" and zh or en end
+    if code~=activeCode then
+        activeCode=code
+        pack=FR.Locales and FR.Locales[code]
+    end
+    if code=="zhTW" then return pack and pack[zh] or zh end
+    if not pack then return en end
+    if pack[en] then return pack[en] end
+    if en:sub(1,1)=="\n" and pack[en:sub(2)] then return "\n"..pack[en:sub(2)] end
+    return en
 end
 FR.Text=L
+FR.ClientLocale=clientLocale
 local liftReached=false
 local roadCache,questArea
 local f = CreateFrame("Frame", "ForeverRoutePanel", UIParent)
@@ -465,7 +477,7 @@ local namesEN={["飞艇"]="zeppelin",["客船"]="boat",["杜隆塔尔飞艇塔"]
     ["幽暗城"]="Undercity",["提瑞斯法飞艇塔"]="Tirisfal tower",["棘齿城码头"]="Ratchet dock",["棘齿城"]="Ratchet",
     ["藏宝海湾码头"]="Booty Bay dock",["藏宝海湾"]="Booty Bay",["格罗姆高"]="Grom'gol",["格罗姆高飞艇塔"]="Grom'gol tower",
     ["杜隆塔尔飞艇塔（格罗姆高线）"]="Durotar tower (Grom'gol)",["热砂港"]="Steamwheedle Port",["热砂港（Steamwheedle Port）"]="Steamwheedle Port"}
-local function place(name) return english() and namesEN[name] or name end
+local function place(name) if not name then return end; return L(name,namesEN[name] or name) end
 local function plans(m,x,y,p)
     local a,b,vehicle=crossing(m,p)
     vehicle=place(vehicle)
@@ -1583,7 +1595,7 @@ SlashCmdList.FOREVERROUTE = function(input)
             applyPanelState()
             tell(L("语言已保存。输入 /reload 更新全部面板。","Language saved. Use /reload to refresh all panels."))
         else
-            tell("/frnav lang zh | en | auto  ·  "..(db.language or "zh"))
+            tell("/frnav lang zh | en | auto  ·  "..(db.language or "auto").." · "..clientLocale())
         end
         return
     elseif cmd=="feedback" or cmd=="rate" then
@@ -1615,7 +1627,7 @@ SlashCmdList.FOREVERROUTE = function(input)
         local target=p and ("%d:%.2f,%.2f"):format(p.map,p.x,p.y) or "?"
         local leg=c and ("%d:%.2f,%.2f"):format(c.map,c.gx,c.gy) or "?"
         local count=c and c.steps and ("%d/%d"):format(c.index,#c.steps) or "-"
-        tell((L("FR 0.10.43 | 任务 %s | 起点 %s | 目标 %s | 当前一段 %s | %s %s","FR 0.10.43 | Quest %s | Start %s | Goal %s | Leg %s | %s %s")):format(
+        tell((L("FR 0.10.44 | 任务 %s | 起点 %s | 目标 %s | 当前一段 %s | %s %s","FR 0.10.44 | Quest %s | Start %s | Goal %s | Leg %s | %s %s")):format(
             p and p.questID and tostring(p.questID) or "-",here,target,leg,phase,count))
         if m and FR.RoadDiagnostic then tell(FR.RoadDiagnostic(m,x,y)) end
         tell((L("小地图 %d 段 | %s | 目标来源 %s%s","Minimap %d segments | %s | Source %s%s")):format(

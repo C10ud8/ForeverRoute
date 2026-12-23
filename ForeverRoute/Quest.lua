@@ -557,7 +557,7 @@ FR.Status=function()
     }
     local out={}
     for _,p in ipairs(functions) do out[#out+1]=p[1]..(type(p[2])=="function" and "✓" or "缺失") end
-    FR.Say(("v0.10.43 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
+    FR.Say(("v0.10.44 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
     FR.Say(table.concat(out," · ").."（检查接口是否存在，不代表每个任务都有坐标。）")
     if toc and toc~=addonInterface then FR.Say("客户端接口版本已变，建议核对兼容性后再用。") end
 end
