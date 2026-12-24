@@ -2,3 +2,4 @@
 a5c26251bb32c341f5ea2f9fdb763b073fae60a6fe1561d3385466f41031e3cf  ForeverRoute-v0.10.43-Install.zip
 c561bf4bc0a37a407be4d708bdb26c5021b09bc7240b3c0da0fd47ff8de74cda  ForeverRoute-v0.10.44-Install.zip
 36bc79ecbbf84dfe8c812d759b9ea88afe494a66ace4b33d780355244cd6010d  ForeverRoute-v0.10.51-Install.zip
+7e61a78e976c0f6b3c629961e161fc189e3347619f55780d4445357590aa3d9b  ForeverRoute-v0.10.52-Install.zip

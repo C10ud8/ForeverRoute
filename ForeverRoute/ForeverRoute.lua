@@ -1656,7 +1656,7 @@ SlashCmdList.FOREVERROUTE = function(input)
         local target=p and ("%d:%.2f,%.2f"):format(p.map,p.x,p.y) or "?"
         local leg=c and ("%d:%.2f,%.2f"):format(c.map,c.gx,c.gy) or "?"
         local count=c and c.steps and ("%d/%d"):format(c.index,#c.steps) or "-"
-        tell((L("FR 0.10.51 | 任务 %s | 起点 %s | 目标 %s | 当前一段 %s | %s %s","FR 0.10.51 | Quest %s | Start %s | Goal %s | Leg %s | %s %s")):format(
+        tell((L("FR 0.10.52 | 任务 %s | 起点 %s | 目标 %s | 当前一段 %s | %s %s","FR 0.10.52 | Quest %s | Start %s | Goal %s | Leg %s | %s %s")):format(
             p and p.questID and tostring(p.questID) or "-",here,target,leg,phase,count))
         if m and FR.RoadDiagnostic then tell(FR.RoadDiagnostic(m,x,y)) end
         tell((L("小地图 %d 段 | %s | 目标来源 %s%s","Minimap %d segments | %s | Source %s%s")):format(

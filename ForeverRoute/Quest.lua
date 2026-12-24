@@ -557,7 +557,7 @@ FR.Status=function()
     }
     local out={}
     for _,p in ipairs(functions) do out[#out+1]=p[1]..(type(p[2])=="function" and "✓" or "缺失") end
-    FR.Say(("v0.10.51 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
+    FR.Say(("v0.10.52 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
     FR.Say(table.concat(out," · ").."（检查接口是否存在，不代表每个任务都有坐标。）")
     if toc and toc~=addonInterface then FR.Say("客户端接口版本已变，建议核对兼容性后再用。") end
 end
@@ -1461,6 +1461,14 @@ local freeDist,freePrev,freeHeap,freeSeen
 -- Only one live search owns the numeric hints on mesh vertices. The
 -- weak value cannot keep an abandoned coroutine or its graph alive.
 local slotOwner=setmetatable({},{__mode="v"})
+-- Mesh exit hints are read only. Keep their three values in the array
+-- part, with the same coordinate access as recorded exits. Actual route
+-- points retain their named fields and can still be serialized normally.
+local armMeta={__index=function(a,k)
+    if k=="x" then return rawget(a,1) end
+    if k=="y" then return rawget(a,2) end
+    if k=="z" then return rawget(a,3) end
+end}
 local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     if type(lib.GetWalkTile)~="function" then return end
     local c=t.continent
@@ -1587,7 +1595,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     -- Only expand its tile's adjacency when that node is actually popped.
     local before
     local maxLink2=maxLink*maxLink
-    local function relax(p,g,q,known,tile)
+    local function relax(p,g,q,known,id,tile)
         if q[MKIND]==WATER or (shortApproach and q[MKIND]~=ROAD) then return end
         local dx,dy=q[MX]-p[MX],q[MY]-p[MY]
         local d2=dx*dx+dy*dy
@@ -1612,7 +1620,6 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
             local f=alt+sqrt(hx*hx+hy*hy)
             if f<budget and f<bestCost then
                 if tile and (tile.edges or tile.links) then incomingTiles[q]=tile end
-                local id=seen and q[MSLOT] or q
                 if seen and not known then
                     count=count+1
                     id=count
@@ -1658,7 +1665,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
                 if q~=before then
                     local id=seen and q[MSLOT] or q
                     local known=(not seen or seen[id]==q) and dist[id] or nil
-                    if not known or known>lower then relax(p,g,q,known) end
+                    if not known or known>lower then relax(p,g,q,known,id) end
                 end
             end
             local links=crossings[p]
@@ -1669,7 +1676,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
                     if q then
                         local id=seen and q[MSLOT] or q
                         local known=(not seen or seen[id]==q) and dist[id] or nil
-                        if not known or known>lower then relax(p,g,q,known,other) end
+                        if not known or known>lower then relax(p,g,q,known,id,other) end
                     end
                 end
             end
@@ -1735,7 +1742,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         local arm=armKeys[slot]==v and armValues[slot]
         if not arm then
             local x,y=t.map(v[MX],v[MY])
-            arm={x=x,y=y,z=v[MZ]}
+            arm=setmetatable({x,y,v[MZ]},armMeta)
             armKeys[slot],armValues[slot]=v,arm
         end
         arms[#arms+1]=arm
@@ -1820,16 +1827,19 @@ FR.ProjectRouteTarget=function(map,targetMap,x,y)
     return from.map(wx,wy)
 end
 
+-- Use the same six-yard neighbourhood as stacked terrain for short walks.
+-- The extra radius can only disqualify a landing, never add a connection.
+local landingRadius=6.000001
 local function conflictingLanding(net,goals,bx,by,z)
     local function conflicts(id,tip)
         local v=net.nodes[id]
         return v and n(v.z) and tip.z and math.abs(v.z-tip.z)<=1
             and math.abs(v.z-z)>12
             and roadDistance(tip.x,tip.y,v.x,v.y)<=1
-            and roadDistance(v.x,v.y,bx,by)<=4.000001
+            and roadDistance(v.x,v.y,bx,by)<=landingRadius
     end
     for _,g in ipairs(goals) do
-        if g.gap>4.000001 then break end
+        if g.gap>landingRadius then break end
         local e=g.edge
         if conflicts(e.from,e.pts[1]) or conflicts(e.to,e.pts[#e.pts]) then
             return true
@@ -1906,6 +1916,37 @@ local function compactRoad(map,x,y,gx,gy,pulse,allowPartial,originScan)
         end
     end
     if not best then return end
+    -- A nearby branch can win on length yet finish short of the recorded
+    -- junction. Only prefer a complete directed walk with both endpoints
+    -- anchored in XYZ, and respect the existing approach detour limit.
+    if not allowPartial and direct>55 and best.goal.gap>landingRadius and goals[1].gap<=.01 then
+        local exact
+        for _,g in ipairs(goals) do
+            if g.gap>.01 then break end
+            local e=g.edge
+            local head,tail=net.nodes[e.from],net.nodes[e.to]
+            if e.len-g.at<=.01 and not g.overlap and g.z and n(tail.z)
+               and math.abs(tail.z-g.z)<=1 and roadDistance(bx,by,tail.x,tail.y)<=.01
+               and e.len<=math.min(maxCost,direct*1.8+120) then
+                for _,a in ipairs(starts) do
+                    if a.edge==e and a.gap<=.01 and a.at<=.01 and a.z and n(head.z)
+                       and math.abs(head.z-a.z)<=1 and roadDistance(ax,ay,head.x,head.y)<=.01 then
+                        local cost=g.at-a.at+4*a.gap+penalty*g.gap
+                        if cost<=maxCost and (not exact or cost<exact.cost) then
+                            exact={cost=cost,start=a,goal=g}
+                        end
+                    end
+                end
+            end
+        end
+        if exact then
+            for _,other in ipairs(goals) do
+                if other.gap>2.000001 then break end
+                if not other.z or math.abs(other.z-exact.goal.z)>4 then exact=nil;break end
+            end
+            if exact then best=exact end
+        end
+    end
     -- An inexpensive XY projection may stop below a climb. Require a
     -- recorded endpoint, consistent nearby heights and a forward WALK
     -- from the actual start before preferring the longer ascent.
@@ -2193,7 +2234,7 @@ local function solveRoad(map,x,y,gx,gy,pulse,entry)
     local grid=gridRoute(lib,t,ax,ay,bx,by,pulse,nil,roads)
     if grid and not grid.partial and direct<=55 and grid[#grid].z then
         local net=continents[t.continent]
-        if net and conflictingLanding(net,joins(net,bx,by,4.000001,nil,pulse),bx,by,grid[#grid].z) then
+        if net and conflictingLanding(net,joins(net,bx,by,landingRadius,nil,pulse),bx,by,grid[#grid].z) then
             grid.partial,grid.ambiguousGoal=true,true
         end
     end
