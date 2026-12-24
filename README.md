@@ -2,7 +2,7 @@
 
 Road-aware quest navigation for WoW Forever (Interface 16001). Follow recorded roads and junctions, navigate to dungeon entrances, and draft bilingual party messages. You control movement and sending.
 
-[Download v0.10.44 / 下载安装包](https://github.com/C10ud8/ForeverRoute/raw/refs/heads/main/downloads/ForeverRoute-v0.10.44-Install.zip) · [SHA-256](downloads/SHA256SUMS.txt) · [Previous build / 上一版](downloads/ForeverRoute-v0.10.43-Install.zip)
+[Download v0.10.51 / 下载安装包](https://github.com/C10ud8/ForeverRoute/raw/refs/heads/main/downloads/ForeverRoute-v0.10.51-Install.zip) · [SHA-256](downloads/SHA256SUMS.txt) · [Previous build / 上一版](downloads/ForeverRoute-v0.10.44-Install.zip)
 
 [Rate or report in English](https://github.com/C10ud8/ForeverRoute/issues/new?template=en.yml) · [中文评分与留言](https://github.com/C10ud8/ForeverRoute/issues/new?template=zh.yml) · [Issues](https://github.com/C10ud8/ForeverRoute/issues)
 
@@ -26,8 +26,8 @@ Exit WoW, back up the old addon and unzip the download into `World of Warcraft/_
 | `/frnav report` | Local diagnostics | 本地诊断 |
 | `/frnav feedback` | Copy the feedback link | 复制评价链接 |
 
-Fresh installs and upgrades without a saved override use the client locale. Simplified Chinese, Traditional Chinese and English cover the main panels. German, French, Spanish, Italian, Brazilian Portuguese, Russian and Korean cover 36 core messages each, with English fallback. Existing manual choices are preserved. Use `/reload` after switching languages. Some quest hints, names and diagnostics remain in Chinese. No voice playback is included.  
-新装或未手动指定语言时自动跟随游戏。简中、繁中、英语覆盖主要界面。德语、法语、西班牙语、意大利语、葡萄牙语、俄语、韩语各有 36 条核心提示，缺少的译文回退到英文。以前手动选过语言的玩家可用 `/frnav lang auto` 恢复自动选择。切换语言后输入 `/reload`。部分任务提示、地名和诊断信息仍为中文。语言选项控制界面文字，当前没有语音播报。
+Fresh installs and upgrades without a saved override use the client locale. Simplified Chinese, Traditional Chinese and English cover the main panels. German, French, Spanish, Italian, Brazilian Portuguese, Russian and Korean cover 100 messages each, with English fallback. Existing manual choices are preserved. Use `/reload` after switching languages. Some quest hints, names and diagnostics remain in Chinese. No voice playback is included.  
+新装或未手动指定语言时自动跟随游戏。简中、繁中、英语覆盖主要界面。德语、法语、西班牙语、意大利语、葡萄牙语、俄语、韩语各有 100 条提示，缺少的译文回退到英文。以前手动选过语言的玩家可用 `/frnav lang auto` 恢复自动选择。切换语言后输入 `/reload`。部分任务提示、地名和诊断信息仍为中文。语言选项控制界面文字，当前没有语音播报。
 
 ## Feedback / 反馈
 
@@ -37,11 +37,18 @@ Sign in to GitHub, pick a topic and optionally rate your experience from 1 to 5.
 
 ## Changes / 版本记录
 
+- **0.10.51** reuses junction coordinates within each route and adds route management messages in seven languages. 同一条路线内复用岔路坐标，七种语言新增路线和路口管理提示。
+- **0.10.45–0.10.50** refine turn detection, short walks between floors and terrain caching on return trips. 改进连续岔路判断、短途楼层识别及跨区返程缓存。
 - **0.10.44** follows the client text language by default. 新增自适应语言包，保留手动设置。
 - **0.10.43** adds language selection, feedback links and corrected diagnostic version numbers. 新增语言选择、反馈入口并修正诊断版本号。
 - **0.10.42** fixes two missed bends in Duskwood and Darnassus. 修复暮色森林与达纳苏斯的两处弯口误判。
 
-Offline regression only. 86 checks passed. Both mesh settings produced 22 complete and 3 partial routes in the 25-route sample. Tanaris, the Barrens and Azurelode Mine still have unverified final approaches. Long sessions may stutter.  
-仅完成离线回归。两档路网各有 22 条完整、3 条部分路线。塔纳利斯、贫瘠之地和碧玉矿洞的末段仍待实机核实，长时间运行可能出现卡顿。
+## Test coverage and known limits / 测试与已知限制
+
+Offline tests only. The 25-route sample produced 22 complete routes and 3 partial routes on FullMesh. On the 16-yard mesh, 21 were complete and 4 partial. Guidance stops where the road evidence ends. The final approaches in Tanaris, the Barrens and Azurelode Mine still need in-game checks. The lower-resolution mesh also stops short on the route from the Hinterlands to Caer Darrow. Cold starts and long sessions can still stutter. In a 100-round offline replay, one planning slice took 27 ms during a large drop in Lua heap usage.
+
+仅完成离线测试。25 条样本中，全量路网 22 条完整、3 条部分，16 码路网 21 条完整、4 条部分。塔纳利斯、贫瘠之地和碧玉矿洞的最后一段仍待实机核实，低精度下从辛特兰到凯尔达隆的路线也会提前停线。冷启动和长时间运行仍可能出现卡顿。一次 100 轮离线测试中，Lua 堆占用大幅下降时有一次规划切片耗时 27 毫秒。
+
+If a turn looks wrong, please include the direction of travel and the exit you took. 若遇到错误转向，请在反馈中注明来路和实际走的出口。遇到楼层误判时，请注明当时在楼梯上方还是下方。
 
 [Roadmap / 开发路线](ROADMAP.md) · [QuestDB data notice / 数据许可](ForeverRoute/LICENSE-QuestDB.txt)

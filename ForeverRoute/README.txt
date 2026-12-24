@@ -1,4 +1,5 @@
-ForeverRoute 0.10.44 · 无限路标
+ForeverRoute 0.10.51 · 无限路标
+路网搜索跳过无法降低代价的原路返回，复用同一路线内的岔路坐标。德、法、西、意、葡、俄、韩新增路线和路口管理提示。
 /frnav lang zh   手动使用简体中文
 /frnav lang en   English navigation and main panels
 /frnav lang auto   Default. Follows the game text locale. English fallback for unsupported languages.

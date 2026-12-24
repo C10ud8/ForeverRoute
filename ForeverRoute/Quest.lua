@@ -557,7 +557,7 @@ FR.Status=function()
     }
     local out={}
     for _,p in ipairs(functions) do out[#out+1]=p[1]..(type(p[2])=="function" and "✓" or "缺失") end
-    FR.Say(("v0.10.44 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
+    FR.Say(("v0.10.51 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
     FR.Say(table.concat(out," · ").."（检查接口是否存在，不代表每个任务都有坐标。）")
     if toc and toc~=addonInterface then FR.Say("客户端接口版本已变，建议核对兼容性后再用。") end
 end
@@ -817,8 +817,8 @@ local function graph(lib,map,pulse)
             -- No boats, lifts or water shortcuts on a land polyline.
             if e.type==walk and a and b and a.continent==t.continent and b.continent==t.continent
                     and (e.swim or 0)==0 then
-                local pts=api(g.path,e.from,e.to)
-                if type(pts)=="table" and #pts>=2 then
+                local ok,pts=pcall(g.path,e.from,e.to)
+                if ok and type(clean(pts))=="table" and #pts>=2 then
                     local length=0
                     local minX,maxX,minY,maxY=math.huge,-math.huge,math.huge,-math.huge
                     -- Keep one length per edge. Only nearby polylines need
@@ -847,7 +847,7 @@ local function graph(lib,map,pulse)
                     if valid and length>0 and roadDistance(a.x,a.y,pts[1].x,pts[1].y)<=9
                        and roadDistance(b.x,b.y,pts[#pts].x,pts[#pts].y)<=9 then
                         local rec={from=e.from,to=e.to,pts=pts,len=length,
-                            minX=minX,maxX=maxX,minY=minY,maxY=maxY}
+                            minX,maxX,minY,maxY}
                         local list=edges[e.from] or {}
                         list[#list+1]=rec; edges[e.from]=list
                         all[#all+1]=rec
@@ -866,11 +866,14 @@ local function joins(net,x,y,radius,height,pulse,atStart)
     -- Empty bounding-box probes cost much less than projection. Retain
     -- the timer check every 96 edges and charge actual segments separately.
     local work=0
+    local left,right,bottom,top=x-radius,x+radius,y-radius,y+radius
     local radius2,sqrt=radius*radius,math.sqrt
-    for i=1,#net.all do
-        local e=net.all[i]
+    -- The four array slots hold minX, maxX, minY and maxY.
+    local all=net.all
+    for i=1,#all do
+        local e=all[i]
         if pulse and i%96==0 then pulse(8) end
-        if x>=e.minX-radius and x<=e.maxX+radius and y>=e.minY-radius and y<=e.maxY+radius then
+        if right>=e[1] and left<=e[2] and top>=e[3] and bottom<=e[4] then
             local best,at,overlap=nil,0,false
             for i=1,#e.pts-1 do
                 if pulse then
@@ -881,8 +884,9 @@ local function joins(net,x,y,radius,height,pulse,atStart)
                 local dx,dy=b.x-a.x,b.y-a.y
                 local l=dx*dx+dy*dy
                 if l>0 then
-                    local nextAt=at+math.sqrt(l)
-                    local t=math.max(0,math.min(1,((x-a.x)*dx+(y-a.y)*dy)/l))
+                    local nextAt=at+sqrt(l)
+                    local t=((x-a.x)*dx+(y-a.y)*dy)/l
+                    if t<0 then t=0 elseif t>1 then t=1 end
                     local px,py=a.x+t*dx,a.y+t*dy
                     local rx,ry=x-px,y-py
                     local d2=rx*rx+ry*ry
@@ -989,8 +993,28 @@ end
 -- False keeps the header dense for Lua 5.1 and 5.4 length semantics.
 -- Recorded paths and exported route points retain their named fields.
 -- Only dry vertices can be visited. A wet mark always wins over road.
-local MX,MY,MZ,MKIND,MCROSS=1,2,3,4,5
+local MX,MY,MZ,MKIND,MSLOT=1,2,3,4,5
+-- Only border vertices need a list of tile crossings. Keys are weak so
+-- tiles dropped outside the recycling pool cannot leave a graph behind.
+local crossings=setmetatable({},{__mode="k"})
 local LAND,ROAD,WATER=0,1,2
+-- A repeated trip can be followed by a series of one-off area changes.
+-- Keep only a time range, never a reference to a tile or a cached route.
+local recent={serial=0}
+local function noteTrip(c,ax,ay,bx,by,detail,pulse)
+    local r=recent
+    r.serial=r.serial+1
+    if detail~="full" or sharedTiles(pulse) then
+        r.c,r.untilTrip=nil,nil
+        return
+    end
+    if r.pending then r.last=touch; r.pending=nil end
+    if r.c==c and math.abs(ax-r.ax)<=2 and math.abs(ay-r.ay)<=2
+        and math.abs(bx-r.bx)<=2 and math.abs(by-r.by)<=2 then
+        r.first,r.last,r.untilTrip,r.pending=r.begin,touch,r.serial+10,true
+    end
+    r.c,r.ax,r.ay,r.bx,r.by,r.begin=c,ax,ay,bx,by,touch
+end
 local function trimTiles(pulse,detail)
     if cachedNodes<=48000 or sharedTiles(pulse) then return end
     -- One full-resolution trip can replace more than 24k vertices at once.
@@ -1000,7 +1024,24 @@ local function trimTiles(pulse,detail)
     local retain=detail=="full" and 40000 or 32000
     local keys={}
     for key in pairs(tileCache) do keys[#keys+1]=key end
-    table.sort(keys,function(a,b) return tileCache[a].used<tileCache[b].used end)
+    local first,last
+    if recent.untilTrip and recent.serial<=recent.untilTrip then
+        local size=0
+        for _,key in ipairs(keys) do
+            local tile=tileCache[key]
+            if tile.used>recent.first and tile.used<=recent.last then size=size+#tile end
+        end
+        if size<=retain*.5 then first,last=recent.first,recent.last end
+    end
+    table.sort(keys,function(a,b)
+        local x,y=tileCache[a].used,tileCache[b].used
+        if first then
+            local keepX=x>first and x<=last
+            local keepY=y>first and y<=last
+            if keepX~=keepY then return keepY end
+        end
+        return x<y
+    end)
     for _,key in ipairs(keys) do
         if cachedNodes<=retain then break end
         local old=tileCache[key]
@@ -1017,12 +1058,13 @@ local function trimTiles(pulse,detail)
             if p[6] then
                 for j=#p,6,-1 do p[j]=nil end
             end
-            local cross=p[MCROSS]
+            local cross=crossings[p]
             if cross and #cross<=24 and #freeCross<4096 then
                 for j=#cross,1,-1 do cross[j]=nil end
                 freeCross[#freeCross+1]=cross
             end
-            p[MCROSS],p[MKIND]=false,LAND
+            if cross then crossings[p]=nil end
+            p[MKIND]=LAND
             spareCount=spareCount+1
             spare[spareCount]=p
             if pulse and i%512==0 then
@@ -1041,22 +1083,28 @@ local noLinks={}
 local function tileIndex(v) return math.floor(32-v/533.3333333333) end
 -- Packed vertex indices recur across every tile. Share the conversion,
 -- keeping unusual and zero-padded encodings on the normal parser.
-local indexNumber={count=0}
--- Heights and signed XY tokens repeat across dense neighbour cells.
--- Cache conversions for canonical, bounded world coordinates only.
+-- Coordinates and vertex IDs are captured as signed decimal strings.
+-- Intern repeated values once. Never cache zero-padded or negative-zero
+-- aliases, so a malformed tile cannot grow the table without bound.
 local worldNumbers=setmetatable({}, {__index=function(t,token)
     local v=tonumber(token)
-    if v and v>=-17067 and v<=17067 and tostring(v)==token then t[token]=v end
+    if v and v>=-17067 and v<=17067 and (token=="0" or
+        (token:byte(1)~=48 and (v>0 or (v<0 and token:byte(2)~=48)))) then
+        t[token]=v
+    end
     return v
 end})
 -- Height and endpoint checks only need positions and flags. Delay edges
 -- until a tile is entered. The shared iterators advance one complete link
 -- before yielding, so a second job can safely finish the same tile.
 local function ensureEdges(out,pulse)
-    local work,ids,tonumber=0,indexNumber,tonumber
+    local work,ids=0,worldNumbers
+    -- Endpoint-only scans need flags but no adjacency. Create each
+    -- iterator on first expansion, publishing it before any yield.
     if out.edges then
+        if type(out.edges)=="string" then out.edges=out.edges:gmatch("(%d+),(%d+);?") end
         for a,b in out.edges do
-            local p,q=out[ids[a] or tonumber(a)],out[ids[b] or tonumber(b)]
+            local p,q=out[ids[a]],out[ids[b]]
             if p and q and p~=q then
                 p[#p+1]=q
                 q[#q+1]=p
@@ -1069,15 +1117,16 @@ local function ensureEdges(out,pulse)
         out.edges=nil
     end
     if out.links then
+        if type(out.links)=="string" then out.links=out.links:gmatch("(%d+):(%d+):(%d+):(%d+)") end
         for a,row,col,b in out.links do
-            local p=out[ids[a] or tonumber(a)]
+            local p=out[ids[a]]
             if p then
                 -- Store row, column and destination index together in source
                 -- order. A triple is complete before the next coroutine yield.
-                local links=p[MCROSS] or table.remove(freeCross) or {}
+                local links=crossings[p] or table.remove(freeCross) or {}
                 local i=#links
-                links[i+1],links[i+2],links[i+3]=tonumber(row),tonumber(col),ids[b] or tonumber(b)
-                p[MCROSS]=links
+                links[i+1],links[i+2],links[i+3]=ids[row],ids[col],ids[b]
+                crossings[p]=links
             end
             if pulse then
                 work=work+1
@@ -1086,6 +1135,19 @@ local function ensureEdges(out,pulse)
         end
         out.links=nil
     end
+end
+local function markTile(out,packed,kind,pulse,work)
+    if not packed or packed=="" then return work end
+    local ids=worldNumbers
+    for a in packed:gmatch("%d+") do
+        local p=out[ids[a]]
+        if p and kind>p[MKIND] then p[MKIND]=kind end
+        if pulse then
+            work=work+1
+            if work==256 then work=0; pulse(12) end
+        end
+    end
+    return work
 end
 local function tilePositions(lib,c,r,k,pulse)
     -- World grid indices are integers in [0,63]. Keep the original
@@ -1105,13 +1167,8 @@ local function tilePositions(lib,c,r,k,pulse)
     -- another position check can read it while the planner is suspended.
     local out,count=table.remove(freeTiles) or {},0
     local tonumber=tonumber
-    local ids,coord=indexNumber,worldNumbers
+    local coord=worldNumbers
     local dense=api(lib.GetWalkDetail,lib)=="full"
-    local work=0
-    local function checkpoint()
-        work=work+1
-        if work==256 then work=0; pulse(12) end
-    end
     for x,y,z in ns:gmatch("(-?%d+),(-?%d+),(-?%d+);?") do
         -- The array part of each node holds its neighbours in source order.
         local p=spare[spareCount]
@@ -1122,33 +1179,19 @@ local function tilePositions(lib,c,r,k,pulse)
         elseif dense then
             -- Leave room for six neighbours on dense tiles. Recycled
             -- vertices can then take a higher degree without resizing.
-            p={coord[x],coord[y],coord[z],LAND,false,nil,nil,nil,nil,nil,nil}
+            p={coord[x],coord[y],coord[z],LAND,0,nil,nil,nil,nil,nil,nil}
         else
-            p={coord[x],coord[y],coord[z],LAND,false,nil,nil,nil,nil}
+            p={coord[x],coord[y],coord[z],LAND,0,nil,nil,nil,nil}
         end
         count=count+1
         out[count]=p
         if pulse and count%256==0 then pulse(12) end
     end
-    work=count%256
-    local limit=math.min(count,8192)
-    while ids.count<limit do
-        local i=ids.count+1
-        ids[tostring(i)]=i
-        ids.count=i
-        if pulse then checkpoint() end
-    end
-    out.edges=(es or ""):gmatch("(%d+),(%d+);?")
-    out.links=(cs or ""):gmatch("(%d+):(%d+):(%d+):(%d+)")
-    local function mark(packed,kind)
-        for a in (packed or ""):gmatch("%d+") do
-            local p=out[ids[a] or tonumber(a)]
-            if p and kind>p[MKIND] then p[MKIND]=kind end
-            if pulse then checkpoint() end
-        end
-    end
-    mark(wet,WATER)
-    mark(rs,ROAD)
+    local work=count%256
+    out.edges=es~="" and es or nil
+    out.links=cs~="" and cs or nil
+    work=markTile(out,wet,WATER,pulse,work)
+    markTile(out,rs,ROAD,pulse,work)
     if tileCache[key] then return tileCache[key] end
     cachedNodes=cachedNodes+#out
     out.used=touch
@@ -1170,6 +1213,7 @@ local function nearWalk(lib,c,x,y,radius,z,roadOnly,maxCandidates,pulse)
     else
         out={}
     end
+    local low,high=x-radius,x+radius
     local limit,sqrt,abs=radius*radius,math.sqrt,math.abs
     for r=tileIndex(x+radius),tileIndex(x-radius) do
         for k=tileIndex(y+radius),tileIndex(y-radius) do
@@ -1179,9 +1223,9 @@ local function nearWalk(lib,c,x,y,radius,z,roadOnly,maxCandidates,pulse)
                 if pulse and i%512==0 then pulse(8) end
                 -- Test one coordinate before reading flags and the second
                 -- coordinate. The circular cutoff and ranking are unchanged.
-                local dx=p[MX]-x
-                if dx>=-radius and dx<=radius and p[MKIND]~=WATER and (not roadOnly or p[MKIND]==ROAD) then
-                    local dy=p[MY]-y
+                local px=p[MX]
+                if px>=low and px<=high and p[MKIND]~=WATER and (not roadOnly or p[MKIND]==ROAD) then
+                    local dx,dy=px-x,p[MY]-y
                     local d2=dx*dx+dy*dy
                     if d2<=limit then
                         local dz=z and abs(p[MZ]-z) or 0
@@ -1413,12 +1457,16 @@ FR.ResumeAnchor=function(map,x,y,endpoint)
 end
 -- A running job owns its search maps. Recycle one empty pair only after
 -- path reconstruction so a second job can never observe stale distances.
-local freeDist,freePrev,freeHeap
+local freeDist,freePrev,freeHeap,freeSeen
+-- Only one live search owns the numeric hints on mesh vertices. The
+-- weak value cannot keep an abandoned coroutine or its graph alive.
+local slotOwner=setmetatable({},{__mode="v"})
 local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     if type(lib.GetWalkTile)~="function" then return end
     local c=t.continent
     local detail=api(lib.GetWalkDetail,lib)
     local fine=detail=="16" or detail=="full"
+    noteTrip(c,ax,ay,bx,by,detail,pulse)
     trimTiles(pulse,detail)
     local span=roadDistance(ax,ay,bx,by)
     if span<12 or span>16000 then return end
@@ -1437,6 +1485,11 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         end
         if not match then return end
         starts={match}
+    elseif fine and z and z~=0 and span<=55 then
+        -- Avoid snapping a short walk onto another level at the first step.
+        for i=#starts,1,-1 do
+            if math.abs(starts[i].p[MZ]-z)>7 then table.remove(starts,i) end
+        end
     elseif fine and not z and stacked(starts) then
         surface=recordedSurface(c,ax,ay,starts)
         if not surface then return end
@@ -1487,8 +1540,17 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     if #goals==0 and #initial==0 then return end
     local heap,targets,staging=freeHeap or {size=0,allocated=0},{},{}
     freeHeap=nil
-    local dist,prev=freeDist or {},freePrev or {}
-    freeDist,freePrev=nil,nil
+    -- A second job uses private node keys, never changing the first
+    -- job's slots. A slot left over from a cancelled search is only a
+    -- hint: the current reverse mapping must identify the same vertex.
+    local seen,dist,prev,count=nil,nil,nil,0
+    if not slotOwner[1] then
+        seen,dist,prev=freeSeen or {},freeDist or {},freePrev or {}
+        freeSeen,freeDist,freePrev=nil,nil,nil
+        slotOwner[1]=seen
+    else
+        dist,prev={},{}
+    end
     -- Bound the graph traversal separately from the endpoint ranking.
     -- The residual distance is not a walked edge. Keep its full penalty
     -- for comparisons, including when a longer walk ends closer to the goal.
@@ -1508,8 +1570,14 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     local incomingTiles={}
     for _,e in ipairs(starts) do
         incomingTiles[e.p]=e.tile
-        dist[e.p]=e.score*4
-        push(heap,e.p,dist[e.p],dist[e.p]+heuristic(e.p))
+        local id=seen and e.p[MSLOT] or e.p
+        if seen and seen[id]~=e.p then
+            count=count+1
+            id=count
+            seen[id],e.p[MSLOT]=e.p,id
+        end
+        dist[id]=e.score*4
+        push(heap,e.p,dist[id],dist[id]+heuristic(e.p))
     end
     -- The heap bound includes a single copy of the remaining distance.
     -- Every goal pays four copies. Even the nearest possible goal must
@@ -1517,11 +1585,13 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     local residual=goals[1] and 3*goals[1].gap or 0
     -- A cross-tile neighbour can be rejected by cost, height or water.
     -- Only expand its tile's adjacency when that node is actually popped.
+    local before
+    local maxLink2=maxLink*maxLink
     local function relax(p,g,q,known,tile)
         if q[MKIND]==WATER or (shortApproach and q[MKIND]~=ROAD) then return end
         local dx,dy=q[MX]-p[MX],q[MY]-p[MY]
         local d2=dx*dx+dy*dy
-        if d2>maxLink*maxLink then return end
+        if d2>maxLink2 then return end
         local d=sqrt(d2)
         local dz=p[MZ]-q[MZ]
         local length=dz==0 and d or sqrt(d*d+dz*dz)
@@ -1530,7 +1600,6 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         if known and alt>=known then return end
         -- Discourage reversing along the incoming direction at a fork.
         -- A documented hairpin remains usable when it is the only exit.
-        local before=prev[p]
         if before and d>0 then
             local ux,uy=p[MX]-before[MX],p[MY]-before[MY]
             local dot=ux*dx+uy*dy
@@ -1539,10 +1608,17 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
             end
         end
         if not known or alt<known then
-            local f=alt+heuristic(q)
+            local hx,hy=q[MX]-bx,q[MY]-by
+            local f=alt+sqrt(hx*hx+hy*hy)
             if f<budget and f<bestCost then
                 if tile and (tile.edges or tile.links) then incomingTiles[q]=tile end
-                prev[q],dist[q]=p,alt
+                local id=seen and q[MSLOT] or q
+                if seen and not known then
+                    count=count+1
+                    id=count
+                    seen[id],q[MSLOT]=q,id
+                end
+                prev[id],dist[id]=p,alt
                 push(heap,q,alt,f)
             end
         end
@@ -1552,7 +1628,9 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         if heap.size==0 then break end
         local p,g,f=pop(heap)
         if f>=budget or f+residual>=bestCost or f+residual>ceiling then break end
-        if g==dist[p] then
+        local pid=seen and p[MSLOT] or p
+        if g==dist[pid] then
+            before=prev[pid]
             if incomingTiles[p] then ensureEdges(incomingTiles[p],pulse) end
             if targets[p] then
                 local cost=g+targets[p]*4
@@ -1576,16 +1654,21 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
             local lower=g+1
             for i=6,#p do
                 local q=p[i]
-                local known=dist[q]
-                if not known or known>lower then relax(p,g,q,known) end
+                -- Returning to our immediate predecessor cannot reduce its cost.
+                if q~=before then
+                    local id=seen and q[MSLOT] or q
+                    local known=(not seen or seen[id]==q) and dist[id] or nil
+                    if not known or known>lower then relax(p,g,q,known) end
+                end
             end
-            local links=p[MCROSS]
+            local links=crossings[p]
             if links then
                 for i=1,#links,3 do
                     local other=tilePositions(lib,c,links[i],links[i+1],pulse)
                     local q=other and other[links[i+2]]
                     if q then
-                        local known=dist[q]
+                        local id=seen and q[MSLOT] or q
+                        local known=(not seen or seen[id]==q) and dist[id] or nil
                         if not known or known>lower then relax(p,g,q,known,other) end
                     end
                 end
@@ -1598,7 +1681,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         -- frontier node when the search budget was exhausted.
         for _,node in ipairs(fallback) do
             if staging[node] then
-                local cost=dist[node]+6*staging[node]
+                local cost=dist[seen and node[MSLOT] or node]+6*staging[node]
                 if not stageCost or cost<stageCost then stage,stageCost=node,cost end
             end
         end
@@ -1611,7 +1694,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     local back,p={},best
     while p and #back<800 do
         back[#back+1]=p
-        p=prev[p]
+        p=prev[seen and p[MSLOT] or p]
     end
     -- The frontier can be nonempty on a budget or early goal exit.
     -- Link its entries into the same free list used by pop, dropping all
@@ -1625,18 +1708,16 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         heap.size=0
         freeHeap=heap
     end
-    if not freeDist then
-        if pulse then
-            local work=0
-            for node in pairs(dist) do
-                dist[node],prev[node]=nil,nil
-                work=work+1
-                if work==512 then work=0; pulse(8) end
+    if seen then
+        -- Clear all references before another job can acquire the arrays.
+        if count<=32768 then
+            for i=count,1,-1 do
+                seen[i],dist[i],prev[i]=nil,nil,nil
+                if pulse and i%512==0 then pulse(8) end
             end
-        else
-            for node in pairs(dist) do dist[node],prev[node]=nil,nil end
+            freeSeen,freeDist,freePrev=seen,dist,prev
         end
-        freeDist,freePrev=dist,prev
+        slotOwner[1]=nil
     end
     if p or #back<2 then return end
     local result={
@@ -1644,14 +1725,24 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         partial=partial,ambiguousGoal=ambiguousGoal,goalGap=partial and staging[best] or targets[best],
         sourceGap=roadDistance(ax,ay,back[#back][MX],back[#back][MY]),weightedCost=bestCost,
     }
+    -- Several junctions can refer to one vertex. Share read-only coordinates
+    -- only within this result. No graph references escape through its arms.
+    local armKeys,armValues={},{}
     local function meshArm(arms,origin,v)
         if not v or v[MKIND]==WATER or math.abs(origin[MZ]-v[MZ])>7 then return end
-        local x,y=t.map(v[MX],v[MY])
-        arms[#arms+1]={x=x,y=y,z=v[MZ]}
+        -- A collision only causes another allocation. Never merge by XY.
+        local slot=(v[MX]+v[MY]*3)%32+1
+        local arm=armKeys[slot]==v and armValues[slot]
+        if not arm then
+            local x,y=t.map(v[MX],v[MY])
+            arm={x=x,y=y,z=v[MZ]}
+            armKeys[slot],armValues[slot]=v,arm
+        end
+        arms[#arms+1]=arm
     end
     local function put(q)
         local mx,my=t.map(q[MX],q[MY])
-        local links=q[MCROSS] or noLinks
+        local links=crossings[q] or noLinks
         local point
         if #q-5+#links/3>2 then
             point={x=mx,y=my,z=q[MZ],road=q[MKIND]==ROAD,fork={}}
@@ -1675,7 +1766,7 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         local jx,jy=first[MX]+f*dx,first[MY]+f*dy
         local jz=first[MZ]+f*(second[MZ]-first[MZ])
         if roadDistance(ax,ay,jx,jy)<=12 and (not z or math.abs(z-jz)<=8) then
-            put({jx,jy,jz,first[MKIND]==ROAD and second[MKIND]==ROAD and ROAD or LAND,false})
+            put({jx,jy,jz,first[MKIND]==ROAD and second[MKIND]==ROAD and ROAD or LAND,0})
             result.sourceGap=roadDistance(ax,ay,jx,jy)
             back[#back]=nil
         end
@@ -1729,6 +1820,24 @@ FR.ProjectRouteTarget=function(map,targetMap,x,y)
     return from.map(wx,wy)
 end
 
+local function conflictingLanding(net,goals,bx,by,z)
+    local function conflicts(id,tip)
+        local v=net.nodes[id]
+        return v and n(v.z) and tip.z and math.abs(v.z-tip.z)<=1
+            and math.abs(v.z-z)>12
+            and roadDistance(tip.x,tip.y,v.x,v.y)<=1
+            and roadDistance(v.x,v.y,bx,by)<=4.000001
+    end
+    for _,g in ipairs(goals) do
+        if g.gap>4.000001 then break end
+        local e=g.edge
+        if conflicts(e.from,e.pts[1]) or conflicts(e.to,e.pts[#e.pts]) then
+            return true
+        end
+    end
+    return false
+end
+
 local function compactRoad(map,x,y,gx,gy,pulse,allowPartial,originScan)
     local lib=getlib()
     local info=lib and graph(lib,map,pulse)
@@ -1747,6 +1856,14 @@ local function compactRoad(map,x,y,gx,gy,pulse,allowPartial,originScan)
         starts=originScan.starts
     else
         starts=joins(net,ax,ay,35,height,pulse,true)
+    end
+    -- A short route may start directly over a recorded landing. Use
+    -- the same vertical tolerance as terrain starts before ranking it.
+    if direct<=55 and height and height~=0 then
+        for i=#starts,1,-1 do
+            local a=starts[i]
+            if a.z and math.abs(a.z-height)>7 then table.remove(starts,i) end
+        end
     end
     if #starts==0 then return nil,{net=net,x=ax,y=ay,height=height,starts=starts} end
     local goals=joins(net,bx,by,allowPartial and 145 or 45,nil,pulse)
@@ -1780,8 +1897,8 @@ local function compactRoad(map,x,y,gx,gy,pulse,allowPartial,originScan)
         for id in pairs(open) do if not low or dist[id]<low then pick,low=id,dist[id] end end
         if not pick or low>maxCost or (best and low>=best.cost) then break end
         open[pick]=nil
-        for _,b in ipairs(incoming[pick] or {}) do consider(low+b.at+penalty*b.gap,root[pick],b,pick) end
-        for _,e in ipairs(net.edges[pick] or {}) do
+        for _,b in ipairs(incoming[pick] or noLinks) do consider(low+b.at+penalty*b.gap,root[pick],b,pick) end
+        for _,e in ipairs(net.edges[pick] or noLinks) do
             local alt=low+e.len
             if alt<=maxCost and (not dist[e.to] or alt<dist[e.to]) then
                 dist[e.to],open[e.to],root[e.to],prev[e.to]=alt,true,root[pick],e
@@ -1789,7 +1906,53 @@ local function compactRoad(map,x,y,gx,gy,pulse,allowPartial,originScan)
         end
     end
     if not best then return end
+    -- An inexpensive XY projection may stop below a climb. Require a
+    -- recorded endpoint, consistent nearby heights and a forward WALK
+    -- from the actual start before preferring the longer ascent.
+    local floorRoute,floorConflict
+    if best.goal.gap>2 and goals[1].gap<=2.000001 and best.goal.z and goals[1].z
+       and math.abs(best.goal.z-goals[1].z)>12 then
+        local target=goals[1].z
+        local certain=true
+        for _,g in ipairs(goals) do
+            if g.gap>2.000001 then break end
+            if not g.z or math.abs(g.z-target)>4 then certain=false end
+        end
+        floorConflict=true
+        if certain then
+            for _,g in ipairs(goals) do
+                if g.gap>1.000001 then break end
+                local e=g.edge
+                local node=net.nodes[e.to]
+                if e.len-g.at<=1 and node and n(node.z) and math.abs(node.z-target)<=1
+                   and roadDistance(node.x,node.y,bx,by)<=1 then
+                    for _,a in ipairs(starts) do
+                        if a.edge==e and a.gap<=1 and g.at>a.at+.1 then
+                            local cost=g.at-a.at+4*a.gap+penalty*g.gap
+                            if cost<=maxCost and (not floorRoute or cost<floorRoute.cost) then
+                                floorRoute={cost=cost,start=a,goal=g}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if floorRoute then best=floorRoute end
+    end
+    -- A folded walk can project almost exactly under an upper landing.
+    -- Near a recorded endpoint this is evidence of ambiguity only, not
+    -- permission to extend the route or choose a floor from XY alone.
+    if direct<=55 and not floorRoute and not floorConflict and best.goal.z then
+        floorConflict=conflictingLanding(net,goals,bx,by,best.goal.z)
+    end
     local result={partial=allowPartial and best.goal.gap>45 or nil,goalGap=best.goal.gap,sourceGap=roadDistance(ax,ay,best.start.x,best.start.y), weightedCost=best.cost}
+    if floorRoute then
+        result.recordedFloor=true
+    elseif floorConflict then
+        -- A lower landing is an approach only. Do not silently restore a
+        -- complete XY-only route when the ascent cannot be verified.
+        result.partial,result.ambiguousGoal=true,true
+    end
     local lx,ly
     local function put(px,py,z)
         if not lx or roadDistance(lx,ly,px,py)>.1 then
@@ -2019,9 +2182,21 @@ local function solveRoad(map,x,y,gx,gy,pulse,entry)
     local roads,originScan=compactRoad(map,x,y,gx,gy,pulse)
     -- Keep precise recorded streets by default. Compare the fine terrain graph
     -- when the recorded road makes a large detour or leaves a poor endpoint join.
+    if roads and (roads.recordedFloor or roads.ambiguousGoal) then return roads end
+    -- A coarse ground shortcut can start underneath an upper landing.
+    -- Preserve a precisely anchored directed walk across distinct floors.
+    if roads and not roads.partial and roads.sourceGap<=.1 and roads.goalGap<=.1
+       and roads[1].z and roads[#roads].z and math.abs(roads[1].z-roads[#roads].z)>12
+       and direct<=55 then return roads end
     if roads and roads.sourceGap<=15 and roads.goalGap<=20
             and roads.weightedCost<=1.27*direct+55 then return roads end
     local grid=gridRoute(lib,t,ax,ay,bx,by,pulse,nil,roads)
+    if grid and not grid.partial and direct<=55 and grid[#grid].z then
+        local net=continents[t.continent]
+        if net and conflictingLanding(net,joins(net,bx,by,4.000001,nil,pulse),bx,by,grid[#grid].z) then
+            grid.partial,grid.ambiguousGoal=true,true
+        end
+    end
     if not roads then
         if grid then return grid end
         -- Fall back to a documented approach only, not a direct goal vector.

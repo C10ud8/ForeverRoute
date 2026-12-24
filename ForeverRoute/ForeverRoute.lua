@@ -679,6 +679,26 @@ local function roadStep(m,x,y,p,gx,gy)
         end
         return signed
     end
+    -- Once the ambiguous fix clears, allow walking beside the recorded
+    -- exit only if no arm of either junction is a competing explanation.
+    local function clearBendExit(a,b,d)
+        if onSelectedExit(b,d,.35) then return true end
+        if c.steps.grid or c.observedFork~=a or now-c.observedTime>3
+           or not onSelectedExit(b,d,.65+1e-8) or gap(b)<=4^2 then return false end
+        local function clear(origin,chosen,limit)
+            for _,arm in ipairs(origin.fork or {}) do
+                if arm.x~=chosen.x or arm.y~=chosen.y or arm.z~=chosen.z then
+                    if gap(origin,arm)<=limit or (arm.exit and gap(arm,arm.exit)<=limit) then return false end
+                end
+            end
+            return true
+        end
+        if not clear(a,b,2^2) then return false end
+        -- A parallel exit of B can be even closer. Keep B until the
+        -- next position separates the two, without sending the player to A.
+        if b.fork and not clear(b,d,gap(b,d)+1) then return false,true end
+        return true
+    end
     local function onOtherArm(vertex,planned,after)
         if not vertex or not vertex.fork or not planned then return false end
         local offset,metric=gap(vertex,planned)
@@ -1089,6 +1109,7 @@ local function roadStep(m,x,y,p,gx,gy)
     end
     if not c.steps then return nil,c end
     if FR.RouteStages then FR.RouteStages(m,c.steps) end
+    local holdCurrent
     -- A position update right on the junction may have advanced the cursor
     -- before the player actually picked a branch.
     if c.index>1 then
@@ -1102,8 +1123,16 @@ local function roadStep(m,x,y,p,gx,gy)
         if wrong and (not held or (x==c.holdX and y==c.holdY)) and pendingBend(previous,step,following) then
             c.heldBend,c.holdX,c.holdY=step,x,y
             wrong=false
-        elseif held and not onSelectedExit(step,following,.35) and gap(step)>1 and gap(previous,step)>1 then
-            wrong=true
+        elseif held and gap(step)>1 and gap(previous,step)>1 then
+            local clear,ambiguous=clearBendExit(previous,step,following)
+            -- If the player leaves B on another recorded arm, return to
+            -- B, not A. Keep the same freshness and elevation checks.
+            local branch=not clear and not wrong and step.fork and c.observedFork==previous
+                and now-c.observedTime<=3 and not c.steps.grid
+                and onOtherArm(step,following,c.steps[c.index+2])
+            if (ambiguous or branch) and not wrong then
+                c.heldBend,holdCurrent=step,step
+            elseif not clear then wrong=true end
         end
         if wrong or missedTurn(c.steps[c.index-2],previous,step,following)
            or continuedStraight(c.steps[c.index-2],previous,step,following) then
@@ -1177,7 +1206,7 @@ local function roadStep(m,x,y,p,gx,gy)
             end
             if step.fork then
                 threshold=metric and 1 or .015^2
-                if passed and onOtherArm(step,following,c.steps[c.index+2]) then passed=false end
+                if step==holdCurrent or (passed and onOtherArm(step,following,c.steps[c.index+2])) then passed=false end
             end
         end
         if not correctHeight or (bx*bx+by*by>threshold and not passed) then
@@ -1437,7 +1466,7 @@ f:SetScript("OnUpdate", function(_, delta)
     if c and c.finished and c.steps and c.steps.partial then
         setLine(nil)
         local reason=c.steps.ambiguousGoal and L("目标楼层未确认","target floor unknown") or L("最后一段未确认","final stretch unverified")
-        label:SetText(p.name..L("\n已到已知道路尽头，","\nEnd of known road, ")..reason..L("。请查看原生任务标记。",". Check the quest marker."))
+        label:SetText(p.name..L("\n可靠路线到此为止，","\nEnd of known road, ")..reason..L("。请查看原生任务标记。",". Check the quest marker."))
         return
     end
     local arrival=scale and (p.dungeonKey and 9 or (p.questID and 55 or 18)) or (p.dungeonKey and .18 or (p.questID and .9 or .4))
@@ -1454,7 +1483,7 @@ f:SetScript("OnUpdate", function(_, delta)
     label:SetText(("%s  |  %d/%d\n%s   %.1f, %.1f\n%s"):format(
         steer(m,dx,dy),index,#route,p.name,p.x,p.y,
         ((p.hint and p.hint.."\n") or "")..
-            (roadCache and roadCache.finished and L("已到已知道路末端；最后一段未标路线","End of known road. Final stretch unmapped.") or
+            (roadCache and roadCache.finished and L("前方路段尚未确认，导航到此结束。","End of known road. Final stretch unmapped.") or
             ((p.corner and L("自定义路标；方向和坐标仅供参考","Custom waypoint. Approximate direction only.")) or L("这段没有可靠的沿路路线；仅显示目标坐标","No verified route. Destination coordinates only.")))))
 end)
 
@@ -1627,7 +1656,7 @@ SlashCmdList.FOREVERROUTE = function(input)
         local target=p and ("%d:%.2f,%.2f"):format(p.map,p.x,p.y) or "?"
         local leg=c and ("%d:%.2f,%.2f"):format(c.map,c.gx,c.gy) or "?"
         local count=c and c.steps and ("%d/%d"):format(c.index,#c.steps) or "-"
-        tell((L("FR 0.10.44 | 任务 %s | 起点 %s | 目标 %s | 当前一段 %s | %s %s","FR 0.10.44 | Quest %s | Start %s | Goal %s | Leg %s | %s %s")):format(
+        tell((L("FR 0.10.51 | 任务 %s | 起点 %s | 目标 %s | 当前一段 %s | %s %s","FR 0.10.51 | Quest %s | Start %s | Goal %s | Leg %s | %s %s")):format(
             p and p.questID and tostring(p.questID) or "-",here,target,leg,phase,count))
         if m and FR.RoadDiagnostic then tell(FR.RoadDiagnostic(m,x,y)) end
         tell((L("小地图 %d 段 | %s | 目标来源 %s%s","Minimap %d segments | %s | Source %s%s")):format(
