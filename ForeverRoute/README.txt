@@ -1,5 +1,5 @@
-ForeverRoute 0.10.52 · 无限路标
-修正贫瘠之地恐雾巢穴至黄金之路提前停线。短途目标距实录楼层入口 6 码内时，若高度冲突会暂停指引。减少岔路坐标内存分配，七种语言新增路口和撤销提示。
+ForeverRoute 0.10.53 · 无限路标
+改善跨区返程的缓存清理，减少网格路线临时分配。达纳苏斯楼层道路可在已核实的中间路点停靠。七种语言新增任务区、顺路任务和步行换乘提示。
 /frnav lang zh   手动使用简体中文
 /frnav lang en   English navigation and main panels
 /frnav lang auto   Default. Follows the game text locale. English fallback for unsupported languages.

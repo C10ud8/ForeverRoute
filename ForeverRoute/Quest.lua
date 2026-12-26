@@ -557,7 +557,7 @@ FR.Status=function()
     }
     local out={}
     for _,p in ipairs(functions) do out[#out+1]=p[1]..(type(p[2])=="function" and "✓" or "缺失") end
-    FR.Say(("v0.10.52 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
+    FR.Say(("v0.10.53 | 客户端 %s (%s) | Interface %s / 目标 %d"):format(version or "?",build or "?",toc or "?",addonInterface))
     FR.Say(table.concat(out," · ").."（检查接口是否存在，不代表每个任务都有坐标。）")
     if toc and toc~=addonInterface then FR.Say("客户端接口版本已变，建议核对兼容性后再用。") end
 end
@@ -1004,16 +1004,65 @@ local recent={serial=0}
 local function noteTrip(c,ax,ay,bx,by,detail,pulse)
     local r=recent
     r.serial=r.serial+1
+    r.returning=false
     if detail~="full" or sharedTiles(pulse) then
         r.c,r.untilTrip=nil,nil
         return
     end
     if r.pending then r.last=touch; r.pending=nil end
+    if r.untilTrip and r.serial<=r.untilTrip and r.home==c and r.c~=nil
+        and math.abs(ax-r.hx)<=2 and math.abs(ay-r.hy)<=2
+        and math.abs(bx-r.gx)<=2 and math.abs(by-r.gy)<=2 then
+        r.returning=true
+    end
     if r.c==c and math.abs(ax-r.ax)<=2 and math.abs(ay-r.ay)<=2
         and math.abs(bx-r.bx)<=2 and math.abs(by-r.by)<=2 then
+        r.home,r.hx,r.hy,r.gx,r.gy=c,ax,ay,bx,by
         r.first,r.last,r.untilTrip,r.pending=r.begin,touch,r.serial+10,true
     end
     r.c,r.ax,r.ay,r.bx,r.by,r.begin=c,ax,ay,bx,by,touch
+end
+-- Detached tiles count against the same spare capacity, and are not
+-- queryable. Only a complete tile may be deferred. Remove it from the
+-- queue before any pulse so concurrent jobs cannot recycle it twice.
+local retired,retiredCount={},0
+local function recycleTile(old,detail,spareLimit,pulse)
+    local total=#old
+    local recycle=math.min(total,spareLimit-spareCount-retiredCount)
+    -- Cache only empty tile arrays. A full-detail eviction can retire
+    -- more than twelve tiles while all their vertices still fit the pool.
+    local keep=detail=="full" and #freeTiles<36 and total==recycle
+    for i=1,recycle do
+        local p=old[i]
+        if keep then old[i]=nil end
+        if p[6] then
+            -- Every vertex has at least four preallocated neighbour
+            -- slots. Clear the common case without a length scan.
+            if p[10] then
+                for j=#p,10,-1 do p[j]=nil end
+            end
+            p[6],p[7],p[8],p[9]=nil,nil,nil,nil
+        end
+        local cross=crossings[p]
+        if cross and #cross<=24 and #freeCross<4096 then
+            for j=#cross,1,-1 do cross[j]=nil end
+            freeCross[#freeCross+1]=cross
+        end
+        if cross then crossings[p]=nil end
+        p[MKIND]=LAND
+        spareCount=spareCount+1
+        spare[spareCount]=p
+        if pulse and i%512==0 then
+            pulse(12)
+            -- Another search may have started while we yielded.
+            if sharedTiles(pulse) then return false end
+        end
+    end
+    if keep then
+        old.edges,old.links,old.used=nil,nil,nil
+        freeTiles[#freeTiles+1]=old
+    end
+    return true
 end
 local function trimTiles(pulse,detail)
     if cachedNodes<=48000 or sharedTiles(pulse) then return end
@@ -1047,36 +1096,12 @@ local function trimTiles(pulse,detail)
         local old=tileCache[key]
         cachedNodes=cachedNodes-#old
         tileCache[key]=nil
-        local total=#old
-        local recycle=math.min(total,spareLimit-spareCount)
-        -- Cache only empty tile arrays. A full-detail eviction can retire
-        -- more than twelve tiles while all their vertices still fit the pool.
-        local keep=detail=="full" and #freeTiles<36 and total==recycle
-        for i=1,recycle do
-            local p=old[i]
-            if keep then old[i]=nil end
-            if p[6] then
-                for j=#p,6,-1 do p[j]=nil end
-            end
-            local cross=crossings[p]
-            if cross and #cross<=24 and #freeCross<4096 then
-                for j=#cross,1,-1 do cross[j]=nil end
-                freeCross[#freeCross+1]=cross
-            end
-            if cross then crossings[p]=nil end
-            p[MKIND]=LAND
-            spareCount=spareCount+1
-            spare[spareCount]=p
-            if pulse and i%512==0 then
-                pulse(12)
-                -- Another search may have started while we yielded.
-                if sharedTiles(pulse) then return end
-            end
-        end
-        if keep then
-            old.edges,old.links,old.used=nil,nil,nil
-            freeTiles[#freeTiles+1]=old
-        end
+        if first and recent.returning and retiredCount+spareCount+#old<=spareLimit and #retired<36 then
+            -- Already detached from tileCache. A hit-only return never
+            -- needs to unpack these vertices before showing its line.
+            retired[#retired+1]=old
+            retiredCount=retiredCount+#old
+        elseif not recycleTile(old,detail,spareLimit,pulse) then return end
     end
 end
 local noLinks={}
@@ -1171,6 +1196,11 @@ local function tilePositions(lib,c,r,k,pulse)
     local dense=api(lib.GetWalkDetail,lib)=="full"
     for x,y,z in ns:gmatch("(-?%d+),(-?%d+),(-?%d+);?") do
         -- The array part of each node holds its neighbours in source order.
+        if spareCount==0 and retiredCount>0 and dense then
+            local chunk=table.remove(retired)
+            retiredCount=retiredCount-#chunk
+            recycleTile(chunk,"full",48000,pulse)
+        end
         local p=spare[spareCount]
         if p then
             spare[spareCount]=nil
@@ -1457,6 +1487,7 @@ FR.ResumeAnchor=function(map,x,y,endpoint)
 end
 -- A running job owns its search maps. Recycle one empty pair only after
 -- path reconstruction so a second job can never observe stale distances.
+local freeArmKeys,freeArmValues,freeBack
 local freeDist,freePrev,freeHeap,freeSeen
 -- Only one live search owns the numeric hints on mesh vertices. The
 -- weak value cannot keep an abandoned coroutine or its graph alive.
@@ -1698,7 +1729,8 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         best,bestCost=stage,stageCost
         partial=true
     end
-    local back,p={},best
+    local back,p=freeBack or {},best
+    freeBack=nil
     while p and #back<800 do
         back[#back+1]=p
         p=prev[seen and p[MSLOT] or p]
@@ -1726,7 +1758,11 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         end
         slotOwner[1]=nil
     end
-    if p or #back<2 then return end
+    if p or #back<2 then
+        for j=#back,1,-1 do back[j]=nil end
+        if not freeBack then freeBack=back end
+        return
+    end
     local result={
         projected=true,grid=true,calibrated=true,startSurface=surface,detail=detail,
         partial=partial,ambiguousGoal=ambiguousGoal,goalGap=partial and staging[best] or targets[best],
@@ -1734,7 +1770,8 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
     }
     -- Several junctions can refer to one vertex. Share read-only coordinates
     -- only within this result. No graph references escape through its arms.
-    local armKeys,armValues={},{}
+    local armKeys,armValues=freeArmKeys or {},freeArmValues or {}
+    freeArmKeys,freeArmValues=nil,nil
     local function meshArm(arms,origin,v)
         if not v or v[MKIND]==WATER or math.abs(origin[MZ]-v[MZ])>7 then return end
         -- A collision only causes another allocation. Never merge by XY.
@@ -1751,8 +1788,15 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
         local mx,my=t.map(q[MX],q[MY])
         local links=crossings[q] or noLinks
         local point
-        if #q-5+#links/3>2 then
-            point={x=mx,y=my,z=q[MZ],road=q[MKIND]==ROAD,fork={}}
+        local degree=#q-5+#links/3
+        if degree>2 then
+            -- Reserve the usual fan-out, but append only verified arms.
+            local arms
+            if degree==3 then arms={nil,nil,nil}
+            elseif degree==4 then arms={nil,nil,nil,nil}
+            elseif degree==5 then arms={nil,nil,nil,nil,nil}
+            else arms={} end
+            point={x=mx,y=my,z=q[MZ],road=q[MKIND]==ROAD,fork=arms}
             for j=6,#q do meshArm(point.fork,q,q[j]) end
             for i=1,#links,3 do
                 local other=tilePositions(lib,c,links[i],links[i+1],pulse)
@@ -1808,6 +1852,16 @@ local function gridRoute(lib,t,ax,ay,bx,by,pulse,entry,incumbent)
             result.roadRefined=(result.roadRefined or 0)+#finer-(i-matched.last-1)
             i=matched.last
         else i=i-1 end
+    end
+    -- Jobs can overlap or be cancelled at a pulse. Only publish cleared
+    -- scratch arrays after a completed emission, never references to results.
+    if not freeArmKeys then
+        for j=1,32 do armKeys[j],armValues[j]=nil,nil end
+        freeArmKeys,freeArmValues=armKeys,armValues
+    end
+    if not freeBack then
+        for j=#back,1,-1 do back[j]=nil end
+        freeBack=back
     end
     return result
 end
@@ -1965,10 +2019,23 @@ local function compactRoad(map,x,y,gx,gy,pulse,allowPartial,originScan)
                 if g.gap>1.000001 then break end
                 local e=g.edge
                 local node=net.nodes[e.to]
-                if e.len-g.at<=1 and node and n(node.z) and math.abs(node.z-target)<=1
-                   and roadDistance(node.x,node.y,bx,by)<=1 then
+                local endpoint=e.len-g.at<=1 and node and n(node.z) and math.abs(node.z-target)<=1
+                   and roadDistance(node.x,node.y,bx,by)<=1
+                -- A ramp can contain the exact destination before its final
+                -- landing. Only accept a measured start and a unique recorded
+                -- vertex on that same directed walk. No XY interpolation.
+                local interior=false
+                if not endpoint and height and height~=0 and direct<=55
+                   and g.gap<=.01 and not g.overlap then
+                    for j=g.seg,g.seg+1 do
+                        local tip=e.pts[j]
+                        if j>1 and j<#e.pts and tip.z and math.abs(tip.z-target)<=1
+                            and roadDistance(tip.x,tip.y,bx,by)<=.01 then interior=true end
+                    end
+                end
+                if endpoint or interior then
                     for _,a in ipairs(starts) do
-                        if a.edge==e and a.gap<=1 and g.at>a.at+.1 then
+                        if a.edge==e and a.gap<=1 and g.at>a.at+.1 and (endpoint or (a.at<=.01 and a.gap<=.01)) then
                             local cost=g.at-a.at+4*a.gap+penalty*g.gap
                             if cost<=maxCost and (not floorRoute or cost<floorRoute.cost) then
                                 floorRoute={cost=cost,start=a,goal=g}
